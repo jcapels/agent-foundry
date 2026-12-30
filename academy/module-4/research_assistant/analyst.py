@@ -83,7 +83,7 @@ class Analyst:
         self.analyst.add_edge("expert_graph", "report_generator")
         self.analyst.add_edge("report_generator", END)
 
-        self.analyst_graph = self.analyst.compile(interrupt_before=["review_subtopics"], checkpointer=memory)
+        self.analyst_graph = self.analyst.compile(checkpointer=memory)
 
     def continue_to_experts(self, state: OverallState):
         return [Send("expert_graph", {"topic": state["topic"], "sub_topic": s}) for s in state["sub_topics"]]
@@ -128,8 +128,34 @@ class Analyst:
         return {"topics_info": [f"## {sub_topic}\n\n{response.content}"]}
 
     def review_subtopics(self, state: OverallState) -> OverallState:
-      """Does nothing: the graph pauses before this so a human can edit sub_topics."""
-      return {}
+
+        """ Pause and show the sub-topics in an approve/edit panel """
+
+        # This is the request format that LangChain chat UIs draw as a panel
+        answer = interrupt({
+            "action_requests": [{
+                "name": "review_subtopics",
+                "args": {"sub_topics": "\n".join(state["sub_topics"])},
+                "description": f"Sub-topics to research about '{state['topic']}'. Edit them, one per line, or approve.",
+            }],
+            "review_configs": [{
+                "action_name": "review_subtopics",
+                "allowed_decisions": ["approve", "edit"],
+            }],
+        })
+
+        # The panel answers {"decisions": [...]}; a plain list or text also works
+        if isinstance(answer, dict):
+            decision = answer["decisions"][0]
+            if decision["type"] == "approve":
+                return {}
+            answer = decision["edited_action"]["args"]["sub_topics"]
+
+        lines = answer.splitlines() if isinstance(answer, str) else answer
+        sub_topics = [line.strip() for line in lines if line.strip()]
+        if not sub_topics:  # nothing left to research, so keep the original list
+            return {}
+        return {"sub_topics": sub_topics}
 
     def enumerate_subtopics(self, state: WebSearchOutputSchema) -> OverallState:
 
